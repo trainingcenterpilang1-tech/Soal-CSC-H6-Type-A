@@ -22,7 +22,11 @@ export interface ExamConfigData {
   judulUjian: string;
   lokasiCabang: string;
   isExamOpen: boolean;
+  gformUrl?: string;
 }
+
+const DEFAULT_GFORM_VIEW_URL =
+  'https://docs.google.com/forms/d/e/1FAIpQLSeictRhQ5MXVG-DhZcMc7hRk8tHUAWsMsrrCpNZbTY4fSxG5g/viewform';
 
 const DEFAULT_EXAM_CONFIG_DATA: ExamConfigData = {
   durasiMenit: 20,
@@ -31,6 +35,7 @@ const DEFAULT_EXAM_CONFIG_DATA: ExamConfigData = {
   judulUjian: 'Training CSCI',
   lokasiCabang: 'Indomaret Cabang Surabaya',
   isExamOpen: true,
+  gformUrl: DEFAULT_GFORM_VIEW_URL,
 };
 
 interface ServerConfig {
@@ -235,6 +240,10 @@ app.post('/api/exam/config', (req: Request, res: Response) => {
     judulUjian: typeof incoming.judulUjian === 'string' && incoming.judulUjian.trim() ? incoming.judulUjian.trim() : current.judulUjian,
     lokasiCabang: typeof incoming.lokasiCabang === 'string' && incoming.lokasiCabang.trim() ? incoming.lokasiCabang.trim() : current.lokasiCabang,
     isExamOpen: typeof incoming.isExamOpen === 'boolean' ? incoming.isExamOpen : current.isExamOpen,
+    gformUrl:
+      typeof incoming.gformUrl === 'string' && incoming.gformUrl.trim().startsWith('http')
+        ? incoming.gformUrl.trim().replace(/\?.*$/, '').replace(/\/+$/, '')
+        : current.gformUrl || DEFAULT_GFORM_VIEW_URL,
   };
 
   saveServerConfig({ examConfig: updated });
@@ -476,9 +485,15 @@ app.post('/api/gform/submit', async (req: Request, res: Response) => {
       }
     }
 
+    const serverGformView = serverConfig.examConfig?.gformUrl;
+    const serverGformResponse =
+      serverGformView && serverGformView.includes('/viewform')
+        ? serverGformView.replace(/\/viewform.*$/, '/formResponse')
+        : GFORM_RESPONSE_URL;
+
     const targetResponseUrl = (responseUrl && typeof responseUrl === 'string' && responseUrl.trim().startsWith('http'))
       ? responseUrl.trim()
-      : GFORM_RESPONSE_URL;
+      : serverGformResponse;
 
     const response = await fetch(targetResponseUrl, {
       method: 'POST',

@@ -8,24 +8,62 @@ export const DEFAULT_GFORM_RESPONSE_URL =
 
 const GFORM_STORAGE_KEY = 'stm_custom_gform_url';
 
-export function getCustomGFormUrl(): string {
+export function normalizeGFormViewUrl(url: string): string {
+  let clean = url.trim().replace(/\?.*$/, '').replace(/\/+$/, '');
+  if (clean.endsWith('/formResponse')) {
+    clean = clean.replace(/\/formResponse$/, '/viewform');
+  } else if (clean.endsWith('/edit')) {
+    clean = clean.replace(/\/edit$/, '/viewform');
+  } else if (clean.includes('docs.google.com/forms') && !clean.endsWith('/viewform')) {
+    clean = `${clean}/viewform`;
+  }
+  return clean;
+}
+
+export function syncLocalGFormUrl(url?: string): void {
+  try {
+    if (url && typeof url === 'string' && url.trim().startsWith('http') && url.includes('docs.google.com/forms')) {
+      const clean = normalizeGFormViewUrl(url);
+      if (clean.includes('1FAIpQLSfzDkuspFeo7AeQmTmrQbhk3Mpd6mP0Wtg3m119qL8z72QT9A')) {
+        localStorage.removeItem(GFORM_STORAGE_KEY);
+        return;
+      }
+      localStorage.setItem(GFORM_STORAGE_KEY, clean);
+    }
+  } catch {}
+}
+
+export function getCustomGFormUrl(overrideUrl?: string): string {
+  if (overrideUrl && typeof overrideUrl === 'string' && overrideUrl.trim().startsWith('http') && overrideUrl.includes('docs.google.com/forms')) {
+    const cleanOverride = normalizeGFormViewUrl(overrideUrl);
+    if (!cleanOverride.includes('1FAIpQLSfzDkuspFeo7AeQmTmrQbhk3Mpd6mP0Wtg3m119qL8z72QT9A')) {
+      return cleanOverride;
+    }
+  }
   try {
     const saved = localStorage.getItem(GFORM_STORAGE_KEY);
     if (saved && saved.trim().startsWith('http')) {
-      const clean = saved.trim().replace(/\?.*$/, '').replace(/\/$/, '');
+      const clean = normalizeGFormViewUrl(saved);
       // Clear out obsolete legacy form URLs
       if (clean.includes('1FAIpQLSfzDkuspFeo7AeQmTmrQbhk3Mpd6mP0Wtg3m119qL8z72QT9A')) {
         localStorage.removeItem(GFORM_STORAGE_KEY);
-        return DEFAULT_GFORM_VIEW_URL;
+      } else {
+        return clean;
       }
-      return clean;
+    }
+    const rawConfig = localStorage.getItem('stm_exam_config');
+    if (rawConfig) {
+      const parsed = JSON.parse(rawConfig);
+      if (parsed?.gformUrl && typeof parsed.gformUrl === 'string' && parsed.gformUrl.trim().startsWith('http')) {
+        return normalizeGFormViewUrl(parsed.gformUrl);
+      }
     }
   } catch {}
   return DEFAULT_GFORM_VIEW_URL;
 }
 
-export function getGFormResponseUrl(): string {
-  const viewUrl = getCustomGFormUrl();
+export function getGFormResponseUrl(overrideUrl?: string): string {
+  const viewUrl = getCustomGFormUrl(overrideUrl);
   // Convert viewform to formResponse
   if (viewUrl.includes('/viewform')) {
     return viewUrl.replace(/\/viewform.*$/, '/formResponse');
@@ -36,19 +74,20 @@ export function getGFormResponseUrl(): string {
   return viewUrl;
 }
 
-export function saveCustomGFormUrl(url: string): { success: boolean; message: string } {
+export function saveCustomGFormUrl(url: string): { success: boolean; message: string; cleanUrl?: string } {
   try {
-    let clean = url.trim();
-    if (!clean || !clean.includes('docs.google.com/forms')) {
+    const raw = url.trim();
+    if (!raw || !raw.includes('docs.google.com/forms')) {
       return {
         success: false,
         message: 'Link Google Form tidak valid. Pastikan link diawali dengan https://docs.google.com/forms/...',
       };
     }
-    clean = clean.replace(/\?.*$/, '').replace(/\/$/, '');
+    const clean = normalizeGFormViewUrl(raw);
     localStorage.setItem(GFORM_STORAGE_KEY, clean);
     return {
       success: true,
+      cleanUrl: clean,
       message: 'Link Google Form baru berhasil disimpan dan diterapkan!',
     };
   } catch (e: any) {
@@ -202,22 +241,22 @@ export function buildGFormParams(result: ExamResult): URLSearchParams {
 /**
  * Generate a prefilled URL for the Google Form so user/admin can open it in new tab or copy link
  */
-export function getPrefilledGFormUrl(result: ExamResult): string {
+export function getPrefilledGFormUrl(result: ExamResult, overrideGFormUrl?: string): string {
   const params = buildGFormParams(result);
-  const viewUrl = getCustomGFormUrl();
+  const viewUrl = getCustomGFormUrl(overrideGFormUrl);
   return `${viewUrl}?usp=pp_url&${params.toString()}`;
 }
 
 /**
  * Submit participant result directly to Google Form
  */
-export async function submitToGoogleForm(result: ExamResult): Promise<{
+export async function submitToGoogleForm(result: ExamResult, overrideGFormUrl?: string): Promise<{
   success: boolean;
   message: string;
 }> {
   // 1. Try server-side proxy first (bypasses CORS completely and verifies 200 OK)
   try {
-    const customResponseUrl = getGFormResponseUrl();
+    const customResponseUrl = getGFormResponseUrl(overrideGFormUrl);
     const serverRes = await fetch('/api/gform/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -240,7 +279,7 @@ export async function submitToGoogleForm(result: ExamResult): Promise<{
   // 2. Direct client fallback with no-cors
   try {
     const params = buildGFormParams(result);
-    const responseUrl = getGFormResponseUrl();
+    const responseUrl = getGFormResponseUrl(overrideGFormUrl);
     await fetch(responseUrl, {
       method: 'POST',
       mode: 'no-cors',

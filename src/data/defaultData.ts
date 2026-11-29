@@ -16,6 +16,7 @@ export const DEFAULT_EXAM_CONFIG: ExamConfig = {
   judulUjian: 'Training CSCI',
   lokasiCabang: 'Indomaret Cabang Surabaya',
   isExamOpen: true,
+  gformUrl: 'https://docs.google.com/forms/d/e/1FAIpQLSeictRhQ5MXVG-DhZcMc7hRk8tHUAWsMsrrCpNZbTY4fSxG5g/viewform',
 };
 
 export const INITIAL_PARTICIPANTS: Participant[] = [

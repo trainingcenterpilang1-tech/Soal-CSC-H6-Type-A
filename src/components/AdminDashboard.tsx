@@ -58,16 +58,23 @@ import {
   saveAdminPassword,
   resetAdminPassword,
   verifyAdminPassword,
+  fetchServerExamConfig,
 } from '../lib/sheetsService';
 import { FIREBASE_PROJECT_ID } from '../lib/firebase';
-import { getCustomGFormUrl, saveCustomGFormUrl, resetCustomGFormUrl, getPrefilledGFormUrl } from '../lib/gformService';
+import {
+  DEFAULT_GFORM_VIEW_URL,
+  getCustomGFormUrl,
+  saveCustomGFormUrl,
+  resetCustomGFormUrl,
+  getPrefilledGFormUrl,
+} from '../lib/gformService';
 
 interface AdminDashboardProps {
   participants: Participant[];
   questions: Question[];
   results: ExamResult[];
   config: ExamConfig;
-  onUpdateConfig: (config: ExamConfig) => void;
+  onUpdateConfig: (config: ExamConfig, customToastMessage?: string) => void | Promise<void>;
   onUpdateQuestions: (questions: Question[]) => void;
   syncStatus: SheetSyncStatus;
   onSyncWithSheets: () => void;
@@ -296,26 +303,75 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [config]);
 
   // Google Form Dynamic Configuration State
-  const [gformInput, setGformInput] = useState<string>(getCustomGFormUrl());
+  const [gformInput, setGformInput] = useState<string>(config.gformUrl || getCustomGFormUrl());
+  const [isSavingGForm, setIsSavingGForm] = useState<boolean>(false);
   const [gformFeedback, setGformFeedback] = useState<{ success: boolean; message: string } | null>(null);
 
-  const handleSaveGForm = () => {
+  useEffect(() => {
+    if (config.gformUrl) {
+      setGformInput(config.gformUrl);
+    }
+  }, [config.gformUrl]);
+
+  const handleSaveGForm = async () => {
     const res = saveCustomGFormUrl(gformInput);
-    setGformFeedback(res);
-    if (res.success) {
+    if (!res.success || !res.cleanUrl) {
+      setGformFeedback({ success: false, message: res.message });
+      return;
+    }
+
+    setIsSavingGForm(true);
+    setGformFeedback(null);
+    try {
+      setGformInput(res.cleanUrl);
+      const latestCfg = await fetchServerExamConfig().catch(() => null);
+      const baseConfig = latestCfg || config;
+      await onUpdateConfig(
+        {
+          ...baseConfig,
+          gformUrl: res.cleanUrl,
+        },
+        'Link Google Form baru berhasil disimpan & disinkronkan ke seluruh peserta!'
+      );
+      setGformFeedback({
+        success: true,
+        message: 'Link Google Form baru berhasil disimpan & disinkronkan ke cloud untuk semua peserta!',
+      });
       setTimeout(() => setGformFeedback(null), 4000);
+    } catch (err: any) {
+      setGformFeedback({
+        success: false,
+        message: err?.message || 'Gagal menyinkronkan Link Google Form ke server.',
+      });
+    } finally {
+      setIsSavingGForm(false);
     }
   };
 
-  const handleResetGForm = () => {
+  const handleResetGForm = async () => {
     if (confirm('Kembalikan Link GForm ke tautan bawaan sistem?')) {
-      resetCustomGFormUrl();
-      const defaultUrl = getCustomGFormUrl();
-      setGformInput(defaultUrl);
-      setGformFeedback({
-        success: true,
-        message: 'Link Google Form berhasil dikembalikan ke bawaan sistem.',
-      });
+      setIsSavingGForm(true);
+      try {
+        resetCustomGFormUrl();
+        const defaultUrl = DEFAULT_GFORM_VIEW_URL;
+        setGformInput(defaultUrl);
+        const latestCfg = await fetchServerExamConfig().catch(() => null);
+        const baseConfig = latestCfg || config;
+        await onUpdateConfig(
+          {
+            ...baseConfig,
+            gformUrl: defaultUrl,
+          },
+          'Link Google Form berhasil dikembalikan ke bawaan sistem & disinkronkan ke seluruh peserta!'
+        );
+        setGformFeedback({
+          success: true,
+          message: 'Link Google Form berhasil dikembalikan ke bawaan sistem untuk seluruh peserta.',
+        });
+        setTimeout(() => setGformFeedback(null), 4000);
+      } finally {
+        setIsSavingGForm(false);
+      }
     }
   };
 
@@ -933,7 +989,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {row.examResult ? (
                               <div className="flex items-center justify-center gap-1.5">
                                 <a
-                                  href={getPrefilledGFormUrl(row.examResult)}
+                                  href={getPrefilledGFormUrl(row.examResult, config.gformUrl)}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="p-1 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded transition-colors"
@@ -1452,14 +1508,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   />
                   <button
                     onClick={handleSaveGForm}
-                    className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shrink-0 flex items-center justify-center gap-1.5 shadow-xs"
+                    disabled={isSavingGForm}
+                    className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shrink-0 flex items-center justify-center gap-1.5 shadow-xs"
                   >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Simpan Link GForm</span>
+                    {isSavingGForm ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isSavingGForm ? 'Menyimpan...' : 'Simpan Link GForm'}</span>
                   </button>
                   <button
                     onClick={handleResetGForm}
-                    className="px-3 py-2.5 bg-slate-50 hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                    disabled={isSavingGForm}
+                    className="px-3 py-2.5 bg-slate-50 hover:bg-rose-50 disabled:opacity-60 text-slate-600 hover:text-rose-700 border border-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0"
                     title="Kembalikan ke Link GForm bawaan"
                   >
                     <RotateCcw className="w-3.5 h-3.5 inline mr-1" />
@@ -1878,7 +1940,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  onUpdateConfig(configForm);
+                  onUpdateConfig(
+                    {
+                      ...configForm,
+                      gformUrl: configForm.gformUrl || config.gformUrl || getCustomGFormUrl(),
+                    },
+                    'Pengaturan ujian (durasi & KKM) berhasil disimpan & disinkronkan ke seluruh peserta!'
+                  );
                   setConfigSavedFeedback(true);
                   setTimeout(() => setConfigSavedFeedback(false), 4000);
                 }}

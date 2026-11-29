@@ -70,6 +70,7 @@ export interface ExamConfig {
   judulUjian: string;
   lokasiCabang: string;
   isExamOpen: boolean;
+  gformUrl?: string;
 }
 
 export interface SheetSyncStatus {

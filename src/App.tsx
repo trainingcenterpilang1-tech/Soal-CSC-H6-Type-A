@@ -39,6 +39,7 @@ import {
   saveServerExamConfig,
   SYNC_EVENT_NAME,
 } from './lib/sheetsService';
+import { syncLocalGFormUrl } from './lib/gformService';
 import { AlertCircle, CheckCircle2, FileSpreadsheet, Lock, Smartphone } from 'lucide-react';
 
 export default function App() {
@@ -94,6 +95,9 @@ export default function App() {
       ]);
 
       if (serverConfig) {
+        if (serverConfig.gformUrl) {
+          syncLocalGFormUrl(serverConfig.gformUrl);
+        }
         setConfig(serverConfig);
         saveCachedConfig(serverConfig);
       }
@@ -237,9 +241,13 @@ export default function App() {
         e.key === 'stm_last_sync_timestamp' ||
         e.key === 'stm_results_cache' ||
         e.key === 'stm_exam_config' ||
-        e.key === 'stm_config_cache'
+        e.key === 'stm_config_cache' ||
+        e.key === 'stm_custom_gform_url'
       ) {
         const latestConfig = getCachedConfig();
+        if (latestConfig.gformUrl) {
+          syncLocalGFormUrl(latestConfig.gformUrl);
+        }
         setConfig(latestConfig);
         syncDataFromSheets(true);
       }
@@ -519,11 +527,18 @@ export default function App() {
                 questions={questions}
                 results={results}
                 config={config}
-                onUpdateConfig={async (newConfig) => {
+                onUpdateConfig={async (newConfig, customToastMessage?: string) => {
+                  if (newConfig.gformUrl) {
+                    syncLocalGFormUrl(newConfig.gformUrl);
+                  }
                   setConfig(newConfig);
                   saveCachedConfig(newConfig);
                   await saveServerExamConfig(newConfig);
-                  showToast('Pengaturan ujian (durasi & KKM) berhasil disimpan & disinkronkan ke seluruh peserta!', 'success');
+                  showToast(
+                    customToastMessage ||
+                      'Pengaturan ujian (durasi, KKM & GForm) berhasil disimpan & disinkronkan ke seluruh peserta!',
+                    'success'
+                  );
                 }}
                 onUpdateQuestions={(newQuestions) => {
                   setQuestions(newQuestions);

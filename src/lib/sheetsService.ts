@@ -12,6 +12,12 @@ import {
   SUPABASE_TABLE_DATA_PESERTA,
 } from '../data/defaultData';
 import { getAccessToken } from './firebase';
+import {
+  DEFAULT_GFORM_VIEW_URL,
+  normalizeGFormViewUrl,
+  syncLocalGFormUrl,
+  getCustomGFormUrl,
+} from './gformService';
 
 const STORAGE_KEYS = {
   PARTICIPANTS: 'stm_participants_cache',
@@ -882,6 +888,10 @@ export const fetchServerExamConfig = async (): Promise<ExamConfig | null> => {
         try {
           const parsed = JSON.parse(rows[0].nama);
           if (parsed && typeof parsed === 'object') {
+            const cloudGformUrl =
+              typeof parsed.gformUrl === 'string' && parsed.gformUrl.trim().startsWith('http')
+                ? normalizeGFormViewUrl(parsed.gformUrl)
+                : DEFAULT_GFORM_VIEW_URL;
             const mergedConfig: ExamConfig = {
               ...DEFAULT_EXAM_CONFIG,
               ...parsed,
@@ -889,7 +899,9 @@ export const fetchServerExamConfig = async (): Promise<ExamConfig | null> => {
               passingGrade: Number(parsed.passingGrade) || DEFAULT_EXAM_CONFIG.passingGrade,
               judulUjian: parsed.judulUjian || DEFAULT_EXAM_CONFIG.judulUjian,
               isExamOpen: parsed.isExamOpen !== undefined ? Boolean(parsed.isExamOpen) : DEFAULT_EXAM_CONFIG.isExamOpen,
+              gformUrl: cloudGformUrl,
             };
+            syncLocalGFormUrl(cloudGformUrl);
             saveCachedConfig(mergedConfig);
             return mergedConfig;
           }
@@ -908,8 +920,18 @@ export const fetchServerExamConfig = async (): Promise<ExamConfig | null> => {
     if (res.ok) {
       const data = await res.json();
       if (data.success && data.config) {
-        saveCachedConfig(data.config);
-        return data.config;
+        const srvGform =
+          typeof data.config.gformUrl === 'string' && data.config.gformUrl.trim().startsWith('http')
+            ? normalizeGFormViewUrl(data.config.gformUrl)
+            : DEFAULT_GFORM_VIEW_URL;
+        const merged: ExamConfig = {
+          ...DEFAULT_EXAM_CONFIG,
+          ...data.config,
+          gformUrl: srvGform,
+        };
+        syncLocalGFormUrl(srvGform);
+        saveCachedConfig(merged);
+        return merged;
       }
     }
   } catch {
@@ -920,10 +942,21 @@ export const fetchServerExamConfig = async (): Promise<ExamConfig | null> => {
 };
 
 export const saveServerExamConfig = async (newConfig: ExamConfig): Promise<boolean> => {
-  // 1. Update local cache immediately
-  saveCachedConfig(newConfig);
+  const normalizedGform =
+    typeof newConfig.gformUrl === 'string' && newConfig.gformUrl.trim().startsWith('http')
+      ? normalizeGFormViewUrl(newConfig.gformUrl)
+      : getCustomGFormUrl();
 
-  // 2. Persist to Supabase Cloud Database (so participant on separate phone/browser instantly gets the updated duration & KKM)
+  const configToSave: ExamConfig = {
+    ...newConfig,
+    gformUrl: normalizedGform,
+  };
+
+  // 1. Update local cache immediately
+  syncLocalGFormUrl(normalizedGform);
+  saveCachedConfig(configToSave);
+
+  // 2. Persist to Supabase Cloud Database (so participant on separate phone/browser instantly gets the updated duration, KKM & GForm link)
   let cloudSuccess = false;
   try {
     const patchRes = await fetch(
@@ -937,7 +970,7 @@ export const saveServerExamConfig = async (newConfig: ExamConfig): Promise<boole
           'Prefer': 'return=representation',
         },
         body: JSON.stringify({
-          nama: JSON.stringify(newConfig),
+          nama: JSON.stringify(configToSave),
           jenis_training: 'CONFIG',
           departemen: 'SYSTEM',
         }),
@@ -961,7 +994,7 @@ export const saveServerExamConfig = async (newConfig: ExamConfig): Promise<boole
             },
             body: JSON.stringify({
               nip: '__CONFIG_EXAM__',
-              nama: JSON.stringify(newConfig),
+              nama: JSON.stringify(configToSave),
               jenis_training: 'CONFIG',
               departemen: 'SYSTEM',
             }),
@@ -979,11 +1012,12 @@ export const saveServerExamConfig = async (newConfig: ExamConfig): Promise<boole
     const res = await fetch('/api/exam/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newConfig),
+      body: JSON.stringify(configToSave),
     });
     if (res.ok) {
       const data = await res.json();
       if (data.config) {
+        syncLocalGFormUrl(data.config.gformUrl);
         saveCachedConfig(data.config);
       }
     }
@@ -992,7 +1026,7 @@ export const saveServerExamConfig = async (newConfig: ExamConfig): Promise<boole
   }
 
   // 4. Broadcast to other tabs & windows
-  triggerAppSync(newConfig);
+  triggerAppSync(configToSave);
   return cloudSuccess;
 };
 
