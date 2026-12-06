@@ -67,6 +67,8 @@ import {
   saveCustomGFormUrl,
   resetCustomGFormUrl,
   getPrefilledGFormUrl,
+  inspectGFormEntries,
+  resolveGFormEntryIds,
 } from '../lib/gformService';
 
 interface AdminDashboardProps {
@@ -324,20 +326,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGformFeedback(null);
     try {
       setGformInput(res.cleanUrl);
+
+      // Automatically inspect Google Form entry IDs (so Soal 1..N & Data Diri match the new form!)
+      const inspected = await inspectGFormEntries(res.cleanUrl);
+      const resolvedEntries = resolveGFormEntryIds(res.cleanUrl, inspected.entryIds);
+      const detectedCount = Object.keys(resolvedEntries.questions || {}).length;
+
       const latestCfg = await fetchServerExamConfig().catch(() => null);
       const baseConfig = latestCfg || config;
       await onUpdateConfig(
         {
           ...baseConfig,
           gformUrl: res.cleanUrl,
+          gformEntryIds: resolvedEntries,
         },
-        'Link Google Form baru berhasil disimpan & disinkronkan ke seluruh peserta!'
+        `Link Google Form baru berhasil disimpan & disinkronkan (${detectedCount} soal terdeteksi otomatis)!`
       );
       setGformFeedback({
         success: true,
-        message: 'Link Google Form baru berhasil disimpan & disinkronkan ke cloud untuk semua peserta!',
+        message: `Link Google Form baru berhasil disimpan & disinkronkan ke cloud (${detectedCount} butir soal & data diri otomatis terpetakan)!`,
       });
-      setTimeout(() => setGformFeedback(null), 4000);
+      setTimeout(() => setGformFeedback(null), 5000);
     } catch (err: any) {
       setGformFeedback({
         success: false,
@@ -354,6 +363,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       try {
         resetCustomGFormUrl();
         const defaultUrl = DEFAULT_GFORM_VIEW_URL;
+        const defaultEntries = resolveGFormEntryIds(defaultUrl);
         setGformInput(defaultUrl);
         const latestCfg = await fetchServerExamConfig().catch(() => null);
         const baseConfig = latestCfg || config;
@@ -361,6 +371,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {
             ...baseConfig,
             gformUrl: defaultUrl,
+            gformEntryIds: defaultEntries,
           },
           'Link Google Form berhasil dikembalikan ke bawaan sistem & disinkronkan ke seluruh peserta!'
         );
@@ -989,7 +1000,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {row.examResult ? (
                               <div className="flex items-center justify-center gap-1.5">
                                 <a
-                                  href={getPrefilledGFormUrl(row.examResult, config.gformUrl)}
+                                  href={getPrefilledGFormUrl(row.examResult, config.gformUrl, config.gformEntryIds)}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="p-1 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded transition-colors"
@@ -1944,6 +1955,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     {
                       ...configForm,
                       gformUrl: configForm.gformUrl || config.gformUrl || getCustomGFormUrl(),
+                      gformEntryIds: configForm.gformEntryIds || config.gformEntryIds,
                     },
                     'Pengaturan ujian (durasi & KKM) berhasil disimpan & disinkronkan ke seluruh peserta!'
                   );

@@ -63,6 +63,23 @@ export interface ExamResult {
   cheatingReason?: string;
 }
 
+export interface GFormEntryIds {
+  namaLengkap: string;
+  nik: string;
+  cabang: string;
+  namaToko: string;
+  kodeToko: string;
+  jabatan: string;
+  tanggalTest: string;
+  jenisTest: string;
+  questions: Record<number, string>;
+  jabatanOptions?: string[];
+  jenisTestOptions?: string[];
+  cabangOptions?: string[];
+  pageCount?: number;
+  formTitle?: string;
+}
+
 export interface ExamConfig {
   durasiMenit: number;
   passingGrade: number; // KKM, e.g. 75
@@ -71,6 +88,7 @@ export interface ExamConfig {
   lokasiCabang: string;
   isExamOpen: boolean;
   gformUrl?: string;
+  gformEntryIds?: GFormEntryIds;
 }
 
 export interface SheetSyncStatus {

@@ -96,7 +96,7 @@ export default function App() {
 
       if (serverConfig) {
         if (serverConfig.gformUrl) {
-          syncLocalGFormUrl(serverConfig.gformUrl);
+          syncLocalGFormUrl(serverConfig.gformUrl, serverConfig.gformEntryIds);
         }
         setConfig(serverConfig);
         saveCachedConfig(serverConfig);
@@ -242,11 +242,12 @@ export default function App() {
         e.key === 'stm_results_cache' ||
         e.key === 'stm_exam_config' ||
         e.key === 'stm_config_cache' ||
-        e.key === 'stm_custom_gform_url'
+        e.key === 'stm_custom_gform_url' ||
+        e.key === 'stm_custom_gform_entry_ids'
       ) {
         const latestConfig = getCachedConfig();
         if (latestConfig.gformUrl) {
-          syncLocalGFormUrl(latestConfig.gformUrl);
+          syncLocalGFormUrl(latestConfig.gformUrl, latestConfig.gformEntryIds);
         }
         setConfig(latestConfig);
         syncDataFromSheets(true);
@@ -529,7 +530,7 @@ export default function App() {
                 config={config}
                 onUpdateConfig={async (newConfig, customToastMessage?: string) => {
                   if (newConfig.gformUrl) {
-                    syncLocalGFormUrl(newConfig.gformUrl);
+                    syncLocalGFormUrl(newConfig.gformUrl, newConfig.gformEntryIds);
                   }
                   setConfig(newConfig);
                   saveCachedConfig(newConfig);

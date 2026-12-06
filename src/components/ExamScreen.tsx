@@ -252,7 +252,11 @@ export const ExamScreen: React.FC<ExamScreenProps> = ({
     } catch {}
 
     // Precompute Google Form prefill URL immediately so it is always available
-    result.gformUrl = getPrefilledGFormUrl(result, configRef.current?.gformUrl);
+    result.gformUrl = getPrefilledGFormUrl(
+      result,
+      configRef.current?.gformUrl,
+      configRef.current?.gformEntryIds
+    );
     result.deliveredToGForm = true;
 
     // Submit directly to connected Google Spreadsheet (Hasil_Jawaban)

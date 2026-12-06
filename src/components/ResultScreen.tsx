@@ -35,7 +35,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
 }) => {
   const isPassed = result.skor >= config.passingGrade;
   const [copiedGForm, setCopiedGForm] = useState<boolean>(false);
-  const prefilledGFormUrl = getPrefilledGFormUrl(result, config.gformUrl);
+  const prefilledGFormUrl = getPrefilledGFormUrl(result, config.gformUrl, config.gformEntryIds);
 
   const handleCopyGFormUrl = async () => {
     try {

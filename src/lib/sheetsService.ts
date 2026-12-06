@@ -17,6 +17,7 @@ import {
   normalizeGFormViewUrl,
   syncLocalGFormUrl,
   getCustomGFormUrl,
+  resolveGFormEntryIds,
 } from './gformService';
 
 const STORAGE_KEYS = {
@@ -892,6 +893,7 @@ export const fetchServerExamConfig = async (): Promise<ExamConfig | null> => {
               typeof parsed.gformUrl === 'string' && parsed.gformUrl.trim().startsWith('http')
                 ? normalizeGFormViewUrl(parsed.gformUrl)
                 : DEFAULT_GFORM_VIEW_URL;
+            const resolvedEntries = resolveGFormEntryIds(cloudGformUrl, parsed.gformEntryIds);
             const mergedConfig: ExamConfig = {
               ...DEFAULT_EXAM_CONFIG,
               ...parsed,
@@ -900,8 +902,9 @@ export const fetchServerExamConfig = async (): Promise<ExamConfig | null> => {
               judulUjian: parsed.judulUjian || DEFAULT_EXAM_CONFIG.judulUjian,
               isExamOpen: parsed.isExamOpen !== undefined ? Boolean(parsed.isExamOpen) : DEFAULT_EXAM_CONFIG.isExamOpen,
               gformUrl: cloudGformUrl,
+              gformEntryIds: resolvedEntries,
             };
-            syncLocalGFormUrl(cloudGformUrl);
+            syncLocalGFormUrl(cloudGformUrl, resolvedEntries);
             saveCachedConfig(mergedConfig);
             return mergedConfig;
           }
@@ -924,12 +927,14 @@ export const fetchServerExamConfig = async (): Promise<ExamConfig | null> => {
           typeof data.config.gformUrl === 'string' && data.config.gformUrl.trim().startsWith('http')
             ? normalizeGFormViewUrl(data.config.gformUrl)
             : DEFAULT_GFORM_VIEW_URL;
+        const resolvedEntries = resolveGFormEntryIds(srvGform, data.config.gformEntryIds);
         const merged: ExamConfig = {
           ...DEFAULT_EXAM_CONFIG,
           ...data.config,
           gformUrl: srvGform,
+          gformEntryIds: resolvedEntries,
         };
-        syncLocalGFormUrl(srvGform);
+        syncLocalGFormUrl(srvGform, resolvedEntries);
         saveCachedConfig(merged);
         return merged;
       }
@@ -947,13 +952,16 @@ export const saveServerExamConfig = async (newConfig: ExamConfig): Promise<boole
       ? normalizeGFormViewUrl(newConfig.gformUrl)
       : getCustomGFormUrl();
 
+  const resolvedEntries = resolveGFormEntryIds(normalizedGform, newConfig.gformEntryIds);
+
   const configToSave: ExamConfig = {
     ...newConfig,
     gformUrl: normalizedGform,
+    gformEntryIds: resolvedEntries,
   };
 
   // 1. Update local cache immediately
-  syncLocalGFormUrl(normalizedGform);
+  syncLocalGFormUrl(normalizedGform, resolvedEntries);
   saveCachedConfig(configToSave);
 
   // 2. Persist to Supabase Cloud Database (so participant on separate phone/browser instantly gets the updated duration, KKM & GForm link)

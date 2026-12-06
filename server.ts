@@ -15,6 +15,23 @@ const RESULTS_BACKUP_FILE = path.resolve('/tmp', 'cbt_exam_results_backup.json')
 
 const CONFIG_FILE = path.resolve('/tmp', 'cbt_server_config.json');
 
+export interface GFormEntryIdsData {
+  namaLengkap: string;
+  nik: string;
+  cabang: string;
+  namaToko: string;
+  kodeToko: string;
+  jabatan: string;
+  tanggalTest: string;
+  jenisTest: string;
+  questions: Record<number, string>;
+  jabatanOptions?: string[];
+  jenisTestOptions?: string[];
+  cabangOptions?: string[];
+  pageCount?: number;
+  formTitle?: string;
+}
+
 export interface ExamConfigData {
   durasiMenit: number;
   passingGrade: number;
@@ -23,6 +40,7 @@ export interface ExamConfigData {
   lokasiCabang: string;
   isExamOpen: boolean;
   gformUrl?: string;
+  gformEntryIds?: GFormEntryIdsData;
 }
 
 const DEFAULT_GFORM_VIEW_URL =
@@ -242,8 +260,12 @@ app.post('/api/exam/config', (req: Request, res: Response) => {
     isExamOpen: typeof incoming.isExamOpen === 'boolean' ? incoming.isExamOpen : current.isExamOpen,
     gformUrl:
       typeof incoming.gformUrl === 'string' && incoming.gformUrl.trim().startsWith('http')
-        ? incoming.gformUrl.trim().replace(/\?.*$/, '').replace(/\/+$/, '')
+        ? incoming.gformUrl.trim().replace(/\?.*$/, '').replace(/\/+$/, '').replace(/\/formResponse$/, '/viewform')
         : current.gformUrl || DEFAULT_GFORM_VIEW_URL,
+    gformEntryIds:
+      incoming.gformEntryIds && typeof incoming.gformEntryIds === 'object' && incoming.gformEntryIds.questions
+        ? incoming.gformEntryIds
+        : current.gformEntryIds,
   };
 
   saveServerConfig({ examConfig: updated });
@@ -365,9 +387,9 @@ app.post('/api/sheets/test', async (req: Request, res: Response) => {
   }
 });
 
-// API: Submit Participant Exam Result to Google Form
+// API: Submit Participant Exam Result to Google Form & Auto-Inspect Google Form Fields
 const GFORM_RESPONSE_URL = 'https://docs.google.com/forms/d/e/1FAIpQLSeictRhQ5MXVG-DhZcMc7hRk8tHUAWsMsrrCpNZbTY4fSxG5g/formResponse';
-const GFORM_ENTRY_IDS = {
+const LEGACY_GFORM_ENTRY_IDS: GFormEntryIdsData = {
   namaLengkap: 'entry.205349234',
   nik: 'entry.49005209',
   cabang: 'entry.1399581306',
@@ -397,56 +419,294 @@ const GFORM_ENTRY_IDS = {
     18: 'entry.635741623',
     19: 'entry.1568179574',
     20: 'entry.187832786',
-  } as Record<number, string>,
+  },
 };
 
-function mapJabatanToGForm(jabatan?: string): string {
+const PRODSUS_MODUL_A_ENTRY_IDS: GFormEntryIdsData = {
+  formTitle: 'SOAL TEST CSCI TYPE A PRODSUS MODUL A (FOOD SAFETY SOSIS, RTE CHILLED & FROZEN FOOD, STEAM FOOD)',
+  pageCount: 5,
+  namaLengkap: 'entry.205349234',
+  nik: 'entry.49005209',
+  cabang: 'entry.1399581306',
+  namaToko: 'entry.149171947',
+  kodeToko: 'entry.997612142',
+  jabatan: 'entry.2063893036',
+  tanggalTest: 'entry.2048644142',
+  jenisTest: 'entry.578389698',
+  jabatanOptions: ['CALON STORE CREW BOY (SCB)', 'CALON STORE CREW GRIL (SCG)'],
+  jenisTestOptions: ['PRE TEST', 'POST TEST', 'REMEDIAL 1', 'REMEDIAL 2'],
+  questions: {
+    1: 'entry.803534099',
+    2: 'entry.1271391936',
+    3: 'entry.467025045',
+    4: 'entry.1774616687',
+    5: 'entry.766928818',
+    6: 'entry.735394936',
+    7: 'entry.1645036718',
+    8: 'entry.1843202799',
+    9: 'entry.390995522',
+    10: 'entry.1283470596',
+    11: 'entry.2075241481',
+    12: 'entry.1079212932',
+    13: 'entry.903750346',
+    14: 'entry.1751990565',
+    15: 'entry.476677321',
+    16: 'entry.1878333472',
+    17: 'entry.1151811125',
+    18: 'entry.2146043607',
+    19: 'entry.1954368537',
+    20: 'entry.2039919471',
+  },
+};
+
+function parseGFormHtmlEntries(html: string): GFormEntryIdsData | null {
+  const m = html.match(/FB_PUBLIC_LOAD_DATA_\s*=\s*(\[[\s\S]*?\]);\s*<\/script>/);
+  if (!m) return null;
+  const data = JSON.parse(m[1]);
+  const formTitle = (data?.[1]?.[8] || data?.[3] || '').toString().trim();
+  const items = Array.isArray(data?.[1]?.[1]) ? data[1][1] : [];
+
+  const result: GFormEntryIdsData = {
+    namaLengkap: '',
+    nik: '',
+    cabang: '',
+    namaToko: '',
+    kodeToko: '',
+    jabatan: '',
+    tanggalTest: '',
+    jenisTest: '',
+    questions: {},
+    formTitle,
+    pageCount: 1,
+  };
+
+  let sectionCount = 0;
+  let seqQuestionNum = 1;
+
+  for (const item of items) {
+    if (!Array.isArray(item)) continue;
+    const rawTitle = String(item[1] || '').trim();
+    const upper = rawTitle.toUpperCase();
+    const itemType = item[3];
+
+    if (itemType === 8) {
+      sectionCount += 1;
+      continue;
+    }
+
+    const sub = Array.isArray(item[4]) && Array.isArray(item[4][0]) ? item[4][0] : null;
+    if (!sub || !sub[0]) continue;
+    const entryId = `entry.${sub[0]}`;
+    const options: string[] = Array.isArray(sub[1])
+      ? sub[1].map((o: any) => String(o?.[0] || '').trim()).filter(Boolean)
+      : [];
+
+    if (!result.namaLengkap && upper.includes('NAMA') && !upper.includes('TOKO')) {
+      result.namaLengkap = entryId;
+    } else if (!result.nik && (upper.includes('NIK') || upper.includes('NIP') || upper.includes('ID PESERTA'))) {
+      result.nik = entryId;
+    } else if (!result.cabang && upper.includes('CABANG')) {
+      result.cabang = entryId;
+      if (options.length > 0) result.cabangOptions = options;
+    } else if (!result.namaToko && upper.includes('NAMA TOKO')) {
+      result.namaToko = entryId;
+    } else if (!result.kodeToko && upper.includes('KODE TOKO')) {
+      result.kodeToko = entryId;
+    } else if (!result.jabatan && upper.includes('JABATAN')) {
+      result.jabatan = entryId;
+      if (options.length > 0) result.jabatanOptions = options;
+    } else if (!result.tanggalTest && upper.includes('TANGGAL')) {
+      result.tanggalTest = entryId;
+    } else if (!result.jenisTest && (upper.includes('JENIS TEST') || upper.includes('TIPE UJIAN') || upper.includes('JENIS UJIAN'))) {
+      result.jenisTest = entryId;
+      if (options.length > 0) result.jenisTestOptions = options;
+    } else {
+      const soalMatch =
+        upper.match(/SOAL\s*(?:NO\.?|NOMOR|#)?\s*(\d+)/) ||
+        upper.match(/^(?:NO\.?|NOMOR)?\s*(\d+)\b/);
+      if (soalMatch && soalMatch[1]) {
+        const qNum = parseInt(soalMatch[1], 10);
+        if (!isNaN(qNum) && qNum > 0) {
+          result.questions[qNum] = entryId;
+          seqQuestionNum = Math.max(seqQuestionNum, qNum + 1);
+          continue;
+        }
+      }
+      // Fallback for multiple-choice A/B/C/D questions without explicit "SOAL NO.X" label
+      const hasAbcdOptions = options.length >= 3 && options.some((o) => o === 'A') && options.some((o) => o === 'B');
+      if (hasAbcdOptions) {
+        result.questions[seqQuestionNum] = entryId;
+        seqQuestionNum += 1;
+      }
+    }
+  }
+
+  result.pageCount = Math.max(1, sectionCount);
+
+  if (Object.keys(result.questions).length === 0) return null;
+
+  // Fill any missing metadata defaults just in case
+  result.namaLengkap ||= LEGACY_GFORM_ENTRY_IDS.namaLengkap;
+  result.nik ||= LEGACY_GFORM_ENTRY_IDS.nik;
+  result.cabang ||= LEGACY_GFORM_ENTRY_IDS.cabang;
+  result.namaToko ||= LEGACY_GFORM_ENTRY_IDS.namaToko;
+  result.kodeToko ||= LEGACY_GFORM_ENTRY_IDS.kodeToko;
+  result.jabatan ||= LEGACY_GFORM_ENTRY_IDS.jabatan;
+  result.tanggalTest ||= LEGACY_GFORM_ENTRY_IDS.tanggalTest;
+  result.jenisTest ||= LEGACY_GFORM_ENTRY_IDS.jenisTest;
+
+  return result;
+}
+
+app.post('/api/gform/inspect', async (req: Request, res: Response) => {
+  const { url } = req.body;
+  if (!url || typeof url !== 'string' || !url.includes('docs.google.com/forms')) {
+    return res.status(400).json({ success: false, message: 'URL Google Form tidak valid.' });
+  }
+
+  try {
+    let viewUrl = url.trim().replace(/\?.*$/, '').replace(/\/+$/, '');
+    if (viewUrl.endsWith('/formResponse')) {
+      viewUrl = viewUrl.replace(/\/formResponse$/, '/viewform');
+    } else if (viewUrl.endsWith('/edit')) {
+      viewUrl = viewUrl.replace(/\/edit$/, '/viewform');
+    } else if (!viewUrl.endsWith('/viewform')) {
+      viewUrl = `${viewUrl}/viewform`;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    const response = await fetch(viewUrl, {
+      method: 'GET',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      },
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+
+    if (!response.ok) {
+      return res.status(400).json({
+        success: false,
+        message: `Google Form mengembalikan HTTP ${response.status}. Pastikan link bisa diakses publik.`,
+      });
+    }
+
+    const html = await response.text();
+    const parsed = parseGFormHtmlEntries(html);
+    if (!parsed) {
+      return res.status(422).json({
+        success: false,
+        message: 'Tidak dapat membaca daftar soal dari Google Form tersebut.',
+      });
+    }
+
+    return res.json({
+      success: true,
+      formTitle: parsed.formTitle,
+      questionCount: Object.keys(parsed.questions).length,
+      entryIds: parsed,
+      message: `${Object.keys(parsed.questions).length} soal berhasil terdeteksi otomatis dari Google Form.`,
+    });
+  } catch (err: any) {
+    console.warn('[Server] GForm inspect error:', err?.message || err);
+    return res.status(500).json({
+      success: false,
+      message: err?.message || 'Gagal membaca struktur Google Form.',
+    });
+  }
+});
+
+function mapJabatanToGForm(jabatan?: string, availableOptions?: string[]): string {
   const clean = (jabatan || '').toUpperCase();
-  if (
+  const isGirl =
     clean.includes('GRIL') ||
     clean.includes('GIRL') ||
     clean.includes('SCG') ||
     clean.includes('PEREMPUAN') ||
-    clean.includes('WANITA')
-  ) {
-    return 'CALON STORE CREW GRIL (SCG)';
+    clean.includes('WANITA');
+
+  if (availableOptions && availableOptions.length > 0) {
+    const matched = availableOptions.find((opt) => {
+      const upper = opt.toUpperCase();
+      return isGirl
+        ? upper.includes('GRIL') || upper.includes('GIRL') || upper.includes('SCG')
+        : upper.includes('BOY') || upper.includes('SCB');
+    });
+    if (matched) return matched;
   }
-  return 'CALON STORE CREW BOY (SCB)';
+
+  return isGirl ? 'CALON STORE CREW GRIL (SCG)' : 'CALON STORE CREW BOY (SCB)';
 }
 
-function mapJenisTestToGForm(tipeUjian?: string): string {
+function mapJenisTestToGForm(tipeUjian?: string, availableOptions?: string[]): string {
   const clean = (tipeUjian || '').toUpperCase();
-  if (clean.includes('PRE')) return 'PRE TEST';
-  if (clean.includes('REMEDIAL 1')) return 'REMEDIAL 1';
-  if (clean.includes('REMEDIAL 2')) return 'REMEDIAL 2';
-  return 'POST TEST';
+  let target = 'POST TEST';
+  if (clean.includes('PRE')) target = 'PRE TEST';
+  else if (clean.includes('REMEDIAL 1')) target = 'REMEDIAL 1';
+  else if (clean.includes('REMEDIAL 2')) target = 'REMEDIAL 2';
+
+  if (availableOptions && availableOptions.length > 0) {
+    const exact = availableOptions.find((o) => o.toUpperCase().trim() === target);
+    if (exact) return exact;
+  }
+  return target;
 }
 
 app.post('/api/gform/submit', async (req: Request, res: Response) => {
-  const { result, responseUrl } = req.body;
+  const { result, responseUrl, entryIds: bodyEntryIds } = req.body;
   if (!result || !result.nik) {
     return res.status(400).json({ success: false, message: 'Data hasil ujian tidak lengkap.' });
   }
 
   try {
+    const serverGformView = serverConfig.examConfig?.gformUrl;
+    const serverGformResponse =
+      serverGformView && serverGformView.includes('/viewform')
+        ? serverGformView.replace(/\/viewform.*$/, '/formResponse')
+        : GFORM_RESPONSE_URL;
+
+    const targetResponseUrl = (responseUrl && typeof responseUrl === 'string' && responseUrl.trim().startsWith('http'))
+      ? responseUrl.trim()
+      : serverGformResponse;
+
+    let activeEntries: GFormEntryIdsData = LEGACY_GFORM_ENTRY_IDS;
+    if (bodyEntryIds && bodyEntryIds.questions && Object.keys(bodyEntryIds.questions).length > 0) {
+      activeEntries = bodyEntryIds;
+    } else if (
+      serverConfig.examConfig?.gformEntryIds?.questions &&
+      Object.keys(serverConfig.examConfig.gformEntryIds.questions).length > 0
+    ) {
+      activeEntries = serverConfig.examConfig.gformEntryIds;
+    } else if (targetResponseUrl.includes('1FAIpQLSc67M2SnYU4s08ADO_jXWQAop-x1_qGQACA6OG8AqrUMxkYGg')) {
+      activeEntries = PRODSUS_MODUL_A_ENTRY_IDS;
+    }
+
     const params = new URLSearchParams();
-    params.append(GFORM_ENTRY_IDS.namaLengkap, result.nama || '-');
-    params.append(GFORM_ENTRY_IDS.nik, String(result.nik || '').trim());
-    params.append(GFORM_ENTRY_IDS.cabang, 'SBY');
-    params.append(GFORM_ENTRY_IDS.namaToko, result.namaToko || 'Training Center');
-    params.append(GFORM_ENTRY_IDS.kodeToko, result.kodeToko || 'TC');
-    params.append(GFORM_ENTRY_IDS.jabatan, mapJabatanToGForm(result.jabatan));
+    if (activeEntries.namaLengkap) params.append(activeEntries.namaLengkap, result.nama || '-');
+    if (activeEntries.nik) params.append(activeEntries.nik, String(result.nik || '').trim());
+    if (activeEntries.cabang) params.append(activeEntries.cabang, 'SBY');
+    if (activeEntries.namaToko) params.append(activeEntries.namaToko, result.namaToko || 'Training Center');
+    if (activeEntries.kodeToko) params.append(activeEntries.kodeToko, result.kodeToko || 'TC');
+    if (activeEntries.jabatan) {
+      params.append(activeEntries.jabatan, mapJabatanToGForm(result.jabatan, activeEntries.jabatanOptions));
+    }
 
     const now = new Date();
     const year = String(now.getFullYear());
     const month = String(now.getMonth() + 1).padStart(2, '0');
     const day = String(now.getDate()).padStart(2, '0');
 
-    params.append(`${GFORM_ENTRY_IDS.tanggalTest}_year`, year);
-    params.append(`${GFORM_ENTRY_IDS.tanggalTest}_month`, month);
-    params.append(`${GFORM_ENTRY_IDS.tanggalTest}_day`, day);
-    params.append(GFORM_ENTRY_IDS.tanggalTest, `${year}-${month}-${day}`);
-    params.append(GFORM_ENTRY_IDS.jenisTest, mapJenisTestToGForm(result.tipeUjian));
+    if (activeEntries.tanggalTest) {
+      params.append(`${activeEntries.tanggalTest}_year`, year);
+      params.append(`${activeEntries.tanggalTest}_month`, month);
+      params.append(`${activeEntries.tanggalTest}_day`, day);
+      params.append(activeEntries.tanggalTest, `${year}-${month}-${day}`);
+    }
+    if (activeEntries.jenisTest) {
+      params.append(activeEntries.jenisTest, mapJenisTestToGForm(result.tipeUjian, activeEntries.jenisTestOptions));
+    }
 
     const ansMap: Record<number, string> = {};
     if (result.jawabanPerSoal && typeof result.jawabanPerSoal === 'object') {
@@ -474,26 +734,26 @@ app.post('/api/gform/submit', async (req: Request, res: Response) => {
       });
     }
 
-    for (let q = 1; q <= 20; q++) {
-      const entryKey = GFORM_ENTRY_IDS.questions[q];
+    const questionNums = Object.keys(activeEntries.questions || {})
+      .map((n) => parseInt(n, 10))
+      .filter((n) => !isNaN(n))
+      .sort((a, b) => a - b);
+
+    for (const q of questionNums) {
+      const entryKey = activeEntries.questions[q];
       if (entryKey) {
         let rawAns = (ansMap[q] || '').toUpperCase().trim();
-        if (!['A', 'B', 'C', 'D'].includes(rawAns)) {
+        if (!['A', 'B', 'C', 'D', 'E'].includes(rawAns)) {
           rawAns = 'A';
         }
         params.append(entryKey, rawAns);
       }
     }
 
-    const serverGformView = serverConfig.examConfig?.gformUrl;
-    const serverGformResponse =
-      serverGformView && serverGformView.includes('/viewform')
-        ? serverGformView.replace(/\/viewform.*$/, '/formResponse')
-        : GFORM_RESPONSE_URL;
-
-    const targetResponseUrl = (responseUrl && typeof responseUrl === 'string' && responseUrl.trim().startsWith('http'))
-      ? responseUrl.trim()
-      : serverGformResponse;
+    if (activeEntries.pageCount && activeEntries.pageCount > 1) {
+      const pages = Array.from({ length: activeEntries.pageCount }, (_, i) => i).join(',');
+      params.append('pageHistory', pages);
+    }
 
     const response = await fetch(targetResponseUrl, {
       method: 'POST',
